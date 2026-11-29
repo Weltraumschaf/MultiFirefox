@@ -155,7 +155,7 @@ sed -i '' 's/MARKETING_VERSION = [0-9.]*;/MARKETING_VERSION = 3.0.1;/' \
 
 or in Xcode: target *MultiFirefox* → General → Identity → Version.
 
-### 5. Homebrew Cask
+### ✅ 5. Homebrew Cask
 
 Casks in a tap must live in a `Casks/` directory. Create
 `Casks/multifirefox.rb` in `Weltraumschaf/homebrew-tap`:
@@ -208,49 +208,25 @@ and `brew style weltraumschaf/tap`.
 
 ## Release Steps
 
-To be automated in `scripts/release.sh`, later in CI.
+Automated by the [`Taskfile.yml`](Taskfile.yml) ([taskfile.dev](https://taskfile.dev), `brew install go-task`). `task` lists all tasks. It picks the newest `/Applications/Xcode-*.app` unless `DEVELOPER_DIR` is set.
 
-1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, commit.
-2. Archive:
-   ```sh
-   xcodebuild archive -scheme MultiFirefox -configuration Release \
-     -archivePath build/MultiFirefox.xcarchive
-   ```
-3. Export the app from the archive (no notarization; `developer-id` export
-   requires a paid account, so copy the app directly):
-   ```sh
-   ditto build/MultiFirefox.xcarchive/Products/Applications/MultiFirefoxNG.app \
-     build/release/MultiFirefoxNG.app
-   ```
-4. Verify the signature:
-   ```sh
-   codesign --verify --deep --strict --verbose=2 build/release/MultiFirefoxNG.app
-   codesign -dvv build/release/MultiFirefoxNG.app   # Authority=MultiFirefoxNG Signing
-   ```
-5. Package (Sparkle prefers zip or dmg):
-   ```sh
-   cd build/release
-   ditto -c -k --keepParent MultiFirefoxNG.app MultiFirefoxNG-<version>.zip
-   ```
-6. Release notes: put `MultiFirefoxNG-<version>.md` (or `.html`) next to the
-   zip.
-7. Generate the appcast (signs the zip with the EdDSA key from the keychain):
-   ```sh
-   generate_appcast \
-     --download-url-prefix https://github.com/Weltraumschaf/MultiFirefox/releases/download/v<version>/ \
-     build/release
-   ```
-   Keep previous `appcast.xml` in `build/release` before running so older
-   entries are preserved (check it out from `gh-pages` first).
-8. Publish the GitHub release:
-   ```sh
-   git tag v<version> && git push origin v<version>
-   gh release create v<version> build/release/MultiFirefoxNG-<version>.zip \
-     --notes-file build/release/MultiFirefoxNG-<version>.md
-   ```
-9. Deploy `appcast.xml` to the `gh-pages` branch.
-10. Update the cask in `homebrew-tap`: set `version` and
-    `sha256` (`shasum -a 256 MultiFirefoxNG-<version>.zip`), commit, push.
+1. Write the release notes in `docs/release-notes/<version>.md`.
+2. `task bump NEW=3.0.1` — sets `MARKETING_VERSION` (both configurations) and
+   commits. Refuses a non-greater version or a dirty tree.
+3. `task release:local` — test, archive, verify the signature, zip, and add the
+   version to the published `appcast.xml` (EdDSA-signed from the keychain).
+   Everything lands in `build/release/`; nothing is pushed.
+4. `task release` — runs step 3, then, each after a confirmation prompt:
+   - `publish`: pushes the commit, tags `v<version>`, creates the GitHub release
+   - `pages`: pushes the new `appcast.xml` to the `gh-pages` branch
+   - `cask`: sets `version` and `sha256` in `Casks/multifirefox.rb` of the tap
+
+The steps can also be run individually (`task archive`, `task pages`, …).
+Daily use: `task build`, `task test`, `task clean`.
+
+Requirements: `gh auth login` (or `GH_TOKEN`) and the Sparkle tools in
+`~/bin/sparkle` (override with `SPARKLE_BIN`). The signing identity can be
+overridden with `SIGN_IDENTITY`.
 
 ## GitHub Actions (optional)
 
@@ -261,7 +237,7 @@ macOS runner with these secrets:
 - Sparkle EdDSA private key (passed to `generate_appcast --ed-key-file -`)
 - a token with push access to `homebrew-tap` to bump the cask
 
-Check that the runner's Xcode can build the project — local development uses
+In CI, call the same tasks with `--yes` (skips prompts), pass the key as `SPARKLE_PRIVATE_KEY` and set `SIGN_IDENTITY`. Check that the runner's Xcode can build the project — local development uses
 Xcode 27.1, and GitHub runners often lag behind.
 
 ## Repository Housekeeping
@@ -277,10 +253,10 @@ Xcode 27.1, and GitHub runners often lag behind.
 
 ## Suggested Order
 
-1. Create and back up the self-signed certificate; switch Release signing.
-2. Generate and back up Sparkle keys.
-3. Add `SUFeedURL`/`SUPublicEDKey`, enable the updater, fix versioning.
-4. Write `scripts/release.sh` and do one manual release (3.0.0 — upstream's
+1. ✅ Create and back up the self-signed certificate; switch Release signing.
+2. ✅ Generate and back up Sparkle keys.
+3. ✅ Add `SUFeedURL`/`SUPublicEDKey`, enable the updater, fix versioning.
+4. Use `task release` for one manual release (3.0.0 — upstream's
    last version is 2.5.0; the Swift/SwiftUI rewrite with a new bundle ID is
    a major version).
 5. Add the cask to the tap and install it via `brew`.

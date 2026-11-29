@@ -1,0 +1,202 @@
+# https://taskfile.dev — build, test and release MultiFirefox.
+#
+#   task                      list all tasks
+#   task build | test         local Debug build / unit tests
+#   task release:local        archive, verify, package, appcast (nothing is pushed)
+#   task release              release:local + GitHub release + gh-pages + cask
+#
+# Add --yes in CI to skip the confirmation prompts.
+version: '3'
+
+set: [errexit, pipefail]
+
+vars:
+  SCHEME: MultiFirefox
+  APP_NAME: MultiFirefoxNG
+  SIGN_IDENTITY: '{{default "MultiFirefoxNG Signing" .SIGN_IDENTITY}}'
+  REPO: Weltraumschaf/MultiFirefox
+  TAP_REPO: Weltraumschaf/homebrew-tap
+  SPARKLE_BIN: '{{default (printf "%s/bin/sparkle" .HOME) .SPARKLE_BIN}}'
+  BUILD_DIR: build
+  RELEASE_DIR: build/release
+  NOTES_DIR: docs/release-notes
+  HOME:
+    sh: echo "$HOME"
+  # Single source of truth: MARKETING_VERSION in the Xcode project.
+  VERSION:
+    sh: sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);/\1/p' MultiFirefox.xcodeproj/project.pbxproj | head -1
+
+env:
+  # The active developer directory may be the Command Line Tools only, so use
+  # the newest /Applications/Xcode-*.app unless DEVELOPER_DIR is already set.
+  DEVELOPER_DIR:
+    sh: |
+      if [ -n "${DEVELOPER_DIR:-}" ]; then echo "$DEVELOPER_DIR"
+      else echo "$(ls -d /Applications/Xcode-*.app 2>/dev/null | sort -V | tail -1)/Contents/Developer"; fi
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  version:
+    desc: Print the current version
+    silent: true
+    cmds:
+      - echo {{.VERSION}}
+
+  clean:
+    desc: Remove the build directory
+    cmds:
+      - rm -rf {{.BUILD_DIR}}
+
+  build:
+    desc: Debug build (unsigned)
+    cmds:
+      - >-
+        xcodebuild build -scheme {{.SCHEME}} -configuration Debug
+        -derivedDataPath {{.BUILD_DIR}}/DerivedData CODE_SIGNING_ALLOWED=NO
+
+  test:
+    desc: Run the unit tests
+    cmds:
+      - >-
+        xcodebuild test -scheme {{.SCHEME}} -configuration Debug
+        -derivedDataPath {{.BUILD_DIR}}/DerivedData CODE_SIGNING_ALLOWED=NO
+
+  bump:
+    desc: 'Set a new version and commit it: task bump NEW=3.0.1'
+    requires:
+      vars: [NEW]
+    preconditions:
+      - sh: echo "{{.NEW}}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+        msg: NEW must be MAJOR.MINOR.PATCH, no suffixes.
+      - sh: test "$(printf '%s\n%s\n' '{{.VERSION}}' '{{.NEW}}' | sort -V | tail -1)" = '{{.NEW}}' -a '{{.NEW}}' != '{{.VERSION}}'
+        msg: NEW must be greater than the current version {{.VERSION}}.
+      - sh: git diff --quiet && git diff --cached --quiet
+        msg: Working tree must be clean.
+    cmds:
+      - sed -i '' 's/MARKETING_VERSION = [0-9.]*;/MARKETING_VERSION = {{.NEW}};/' MultiFirefox.xcodeproj/project.pbxproj
+      - git commit -am "Bump Version to {{.NEW}}"
+
+  archive:
+    desc: Release archive signed with the self-signed identity
+    preconditions:
+      - sh: security find-identity -p codesigning | grep >/dev/null "{{.SIGN_IDENTITY}}"
+        msg: Signing identity "{{.SIGN_IDENTITY}}" not found in the keychain.
+    cmds:
+      - rm -rf {{.BUILD_DIR}}/MultiFirefox.xcarchive
+      - >-
+        xcodebuild archive -scheme {{.SCHEME}} -configuration Release
+        -archivePath {{.BUILD_DIR}}/MultiFirefox.xcarchive
+
+  verify:
+    desc: Verify the signature of the archived app
+    vars:
+      APP: '{{.BUILD_DIR}}/MultiFirefox.xcarchive/Products/Applications/{{.APP_NAME}}.app'
+    cmds:
+      - codesign --verify --deep --strict --verbose=2 {{.APP}}
+      - codesign -dvv {{.APP}} 2>&1 | grep "Authority={{.SIGN_IDENTITY}}"
+      - codesign -d -r- {{.APP}} 2>&1 | grep 'certificate root = H"'
+
+  package:
+    desc: Copy the app out of the archive and zip it with the release notes
+    deps: [verify]
+    preconditions:
+      - sh: test -f {{.NOTES_DIR}}/{{.VERSION}}.md
+        msg: Missing release notes {{.NOTES_DIR}}/{{.VERSION}}.md.
+    cmds:
+      - rm -rf {{.RELEASE_DIR}}
+      - mkdir -p {{.RELEASE_DIR}}
+      - ditto {{.BUILD_DIR}}/MultiFirefox.xcarchive/Products/Applications/{{.APP_NAME}}.app {{.RELEASE_DIR}}/{{.APP_NAME}}.app
+      - ditto -c -k --keepParent {{.RELEASE_DIR}}/{{.APP_NAME}}.app {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
+      - cp {{.NOTES_DIR}}/{{.VERSION}}.md {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.md
+      - rm -rf {{.RELEASE_DIR}}/{{.APP_NAME}}.app
+
+  appcast:
+    desc: Add the new version to the appcast (EdDSA signature from the keychain, or SPARKLE_PRIVATE_KEY in CI)
+    deps: [package]
+    preconditions:
+      - sh: test -x {{.SPARKLE_BIN}}/generate_appcast
+        msg: generate_appcast not found in {{.SPARKLE_BIN}} (set SPARKLE_BIN).
+    cmds:
+      # Keep the existing entries: start from the published appcast.
+      - git fetch origin gh-pages
+      - git show origin/gh-pages:appcast.xml > {{.RELEASE_DIR}}/appcast.xml
+      - |
+        if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | {{.SPARKLE_BIN}}/generate_appcast --ed-key-file - \
+            --download-url-prefix https://github.com/{{.REPO}}/releases/download/v{{.VERSION}}/ {{.RELEASE_DIR}}
+        else
+          {{.SPARKLE_BIN}}/generate_appcast \
+            --download-url-prefix https://github.com/{{.REPO}}/releases/download/v{{.VERSION}}/ {{.RELEASE_DIR}}
+        fi
+      - grep -q "<sparkle:version>{{.VERSION}}</sparkle:version>" {{.RELEASE_DIR}}/appcast.xml
+
+  release:local:
+    desc: Build everything for a release locally; pushes nothing
+    cmds:
+      - task: test
+      - task: archive
+      - task: appcast
+      - echo "Release {{.VERSION}} ready in {{.RELEASE_DIR}}"
+
+  publish:
+    desc: Tag, push and create the GitHub release
+    prompt: Tag v{{.VERSION}}, push and publish the GitHub release?
+    preconditions:
+      - sh: test -f {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
+        msg: Run task release:local first.
+      - sh: test -z "$(git status --porcelain)"
+        msg: Working tree must be clean.
+      - sh: gh auth status
+        msg: Run gh auth login (or set GH_TOKEN).
+    cmds:
+      - git push origin HEAD
+      - git tag v{{.VERSION}}
+      - git push origin v{{.VERSION}}
+      - >-
+        gh release create v{{.VERSION}} {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
+        --repo {{.REPO}} --title "{{.VERSION}}" --notes-file {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.md
+
+  pages:
+    desc: Deploy appcast.xml to the gh-pages branch
+    prompt: Push the new appcast.xml to gh-pages (users get the update)?
+    preconditions:
+      - sh: test -f {{.RELEASE_DIR}}/appcast.xml
+        msg: Run task appcast first.
+    cmds:
+      - rm -rf {{.BUILD_DIR}}/gh-pages
+      - git worktree prune
+      - git fetch origin gh-pages
+      - git worktree add --detach {{.BUILD_DIR}}/gh-pages origin/gh-pages
+      - cp {{.RELEASE_DIR}}/appcast.xml {{.BUILD_DIR}}/gh-pages/appcast.xml
+      - git -C {{.BUILD_DIR}}/gh-pages add appcast.xml
+      - git -C {{.BUILD_DIR}}/gh-pages commit -m "Release {{.VERSION}}"
+      - git -C {{.BUILD_DIR}}/gh-pages push origin HEAD:gh-pages
+      - git worktree remove --force {{.BUILD_DIR}}/gh-pages
+
+  cask:
+    desc: Update version and sha256 in the Homebrew tap
+    prompt: Push the cask update for {{.VERSION}} to {{.TAP_REPO}}?
+    preconditions:
+      - sh: test -f {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
+        msg: Run task release:local first.
+    cmds:
+      - rm -rf {{.BUILD_DIR}}/tap
+      - gh repo clone {{.TAP_REPO}} {{.BUILD_DIR}}/tap
+      - |
+        sha=$(shasum -a 256 {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip | cut -d' ' -f1)
+        sed -i '' -e 's/^\( *version \)".*"/\1"{{.VERSION}}"/' \
+                  -e 's/^\( *sha256 \)".*"/\1"'"$sha"'"/' {{.BUILD_DIR}}/tap/Casks/multifirefox.rb
+      - git -C {{.BUILD_DIR}}/tap commit -am "multifirefox {{.VERSION}}"
+      - git -C {{.BUILD_DIR}}/tap push
+
+  release:
+    desc: 'Full release of the current version: local build, GitHub release, appcast, cask'
+    cmds:
+      - task: release:local
+      - task: publish
+      - task: pages
+      - task: cask
