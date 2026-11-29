@@ -1,9 +1,18 @@
-<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>MultiFirefox</title>
         <link>https://weltraumschaf.github.io/MultiFirefox/appcast.xml</link>
         <description>MultiFirefox updates</description>
         <language>en</language>
+        <item>
+            <title>3.0.0</title>
+            <pubDate>Sun, 29 Nov 2026 12:31:04 +0100</pubDate>
+            <sparkle:version>3.0.0</sparkle:version>
+            <sparkle:shortVersionString>3.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink>https://weltraumschaf.github.io/MultiFirefox/MultiFirefoxNG-3.0.0.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/Weltraumschaf/MultiFirefox/releases/download/v3.0.0/MultiFirefoxNG-3.0.0.zip" length="1795150" type="application/octet-stream" sparkle:edSignature="3a0Gv3Y3gwL33GjvN0KbmBksydNBfWZN56Zkj+mAx5GkHu4gCUb8DVydYhtytxTe0cHVAnNfc3tHMtu90uigCg=="/>
+        </item>
     </channel>
 </rss>
