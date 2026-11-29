@@ -127,10 +127,10 @@ tasks:
       - |
         if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
           printf '%s' "$SPARKLE_PRIVATE_KEY" | {{.SPARKLE_BIN}}/generate_appcast --ed-key-file - \
-            --download-url-prefix https://github.com/{{.REPO}}/releases/download/v{{.VERSION}}/ {{.RELEASE_DIR}}
+            --download-url-prefix https://github.com/{{.REPO}}/releases/download/{{.VERSION}}/ {{.RELEASE_DIR}}
         else
           {{.SPARKLE_BIN}}/generate_appcast \
-            --download-url-prefix https://github.com/{{.REPO}}/releases/download/v{{.VERSION}}/ {{.RELEASE_DIR}}
+            --download-url-prefix https://github.com/{{.REPO}}/releases/download/{{.VERSION}}/ {{.RELEASE_DIR}}
         fi
       - grep -q "<sparkle:version>{{.VERSION}}</sparkle:version>" {{.RELEASE_DIR}}/appcast.xml
 
@@ -144,7 +144,7 @@ tasks:
 
   publish:
     desc: Tag, push and create the GitHub release
-    prompt: Tag v{{.VERSION}}, push and publish the GitHub release?
+    prompt: Tag {{.VERSION}}, push and publish the GitHub release?
     preconditions:
       - sh: test -f {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
         msg: Run task release:local first.
@@ -154,10 +154,10 @@ tasks:
         msg: Run gh auth login (or set GH_TOKEN).
     cmds:
       - git push origin HEAD
-      - git tag v{{.VERSION}}
-      - git push origin v{{.VERSION}}
+      - git tag {{.VERSION}}
+      - git push origin {{.VERSION}}
       - >-
-        gh release create v{{.VERSION}} {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
+        gh release create {{.VERSION}} {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
         --repo {{.REPO}} --title "{{.VERSION}}" --notes-file {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.md
 
   pages:
@@ -178,23 +178,19 @@ tasks:
       - git worktree remove --force {{.BUILD_DIR}}/gh-pages
 
   cask:
-    desc: Update version and sha256 in the Homebrew tap
-    prompt: Push the cask update for {{.VERSION}} to {{.TAP_REPO}}?
+    desc: Print version and sha256 for the Homebrew cask (the tap is a separate repo)
+    silent: true
     preconditions:
       - sh: test -f {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip
         msg: Run task release:local first.
     cmds:
-      - rm -rf {{.BUILD_DIR}}/tap
-      - gh repo clone {{.TAP_REPO}} {{.BUILD_DIR}}/tap
       - |
-        sha=$(shasum -a 256 {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip | cut -d' ' -f1)
-        sed -i '' -e 's/^\( *version \)".*"/\1"{{.VERSION}}"/' \
-                  -e 's/^\( *sha256 \)".*"/\1"'"$sha"'"/' {{.BUILD_DIR}}/tap/Casks/multifirefox.rb
-      - git -C {{.BUILD_DIR}}/tap commit -am "multifirefox {{.VERSION}}"
-      - git -C {{.BUILD_DIR}}/tap push
+        echo "Update Casks/multifirefox.rb in {{.TAP_REPO}}:"
+        echo '  version "{{.VERSION}}"'
+        echo '  sha256 "'"$(shasum -a 256 {{.RELEASE_DIR}}/{{.APP_NAME}}-{{.VERSION}}.zip | cut -d' ' -f1)"'"'
 
   release:
-    desc: 'Full release of the current version: local build, GitHub release, appcast, cask'
+    desc: 'Full release of the current version: local build, GitHub release, appcast, print cask values'
     cmds:
       - task: release:local
       - task: publish

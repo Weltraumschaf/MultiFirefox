@@ -165,7 +165,7 @@ cask "multifirefox" do
   version "3.0.0"
   sha256 "<sha256 of the release zip>"
 
-  url "https://github.com/Weltraumschaf/MultiFirefox/releases/download/v#{version}/MultiFirefoxNG-#{version}.zip"
+  url "https://github.com/Weltraumschaf/MultiFirefox/releases/download/#{version}/MultiFirefoxNG-#{version}.zip"
   name "MultiFirefox"
   desc "Launch different Firefox versions with different profiles"
   homepage "https://github.com/Weltraumschaf/MultiFirefox"
@@ -217,9 +217,10 @@ Automated by the [`Taskfile.yml`](Taskfile.yml) ([taskfile.dev](https://taskfile
    version to the published `appcast.xml` (EdDSA-signed from the keychain).
    Everything lands in `build/release/`; nothing is pushed.
 4. `task release` — runs step 3, then, each after a confirmation prompt:
-   - `publish`: pushes the commit, tags `v<version>`, creates the GitHub release
+   - `publish`: pushes the commit, tags `<version>`, creates the GitHub release
    - `pages`: pushes the new `appcast.xml` to the `gh-pages` branch
-   - `cask`: sets `version` and `sha256` in `Casks/multifirefox.rb` of the tap
+   - `cask`: prints `version` and `sha256` to paste into `Casks/multifirefox.rb`
+     in the tap repo (separate repo, updated by hand)
 
 The steps can also be run individually (`task archive`, `task pages`, …).
 Daily use: `task build`, `task test`, `task clean`.
